@@ -1,0 +1,128 @@
+{
+  "schema_version": "1.0.0",
+  "exported_at": "2026-12-25T10:20:00.000Z",
+  "exporter": "mdl-exporter-userscript",
+  "profile": {
+    "username": "contoh_user",
+    "url": "https://mydramalist.com/profile/contoh_user",
+    "dramalist_url": "https://mydramalist.com/dramalist/contoh_user",
+    "is_own_list": true
+  },
+  "options": {
+    "fetched_dates": true,
+    "fetched_metadata": true,
+    "fetched_full_cast": true,
+    "included_planned_metadata": false,
+    "duration_seconds": 48,
+    "cache_hits": 12,
+    "error_count": 0
+  },
+  "summary": {
+    "total_titles": 2,
+    "by_status": {
+      "watching": 0,
+      "completed": 2,
+      "on_hold": 0,
+      "dropped": 0,
+      "plan_to_watch": 0,
+      "not_interested": 0
+    },
+    "rated_count": 2,
+    "dated_count": 2,
+    "with_metadata_count": 2
+  },
+  "items": [
+    {
+      "id": 18452,
+      "slug": "18452-goblin",
+      "url": "https://mydramalist.com/18452-goblin",
+      "title": "Goblin",
+      "status": "completed",
+      "country": "South Korea",
+      "year": 2016,
+      "type": "Drama",
+      "score": 9.5,
+      "episodes_seen": 16,
+      "episodes_total": 16,
+      "date_start": "2026-01-04",
+      "date_finish": "2026-01-12",
+      "date_added": "2026-01-04",
+      "updated_at": "2026-01-12",
+      "times_rewatched": 1,
+      "duration_min": 80,
+      "global_score": 8.8,
+      "ranked": 100,
+      "popularity": 1,
+      "content_rating": "15+ - Teens 15 or older",
+      "poster": "https://i.mydramalist.com/JKo76_4f.jpg",
+      "genres": ["Comedy", "Romance", "Fantasy", "Melodrama"],
+      "tags": ["Grim Reaper", "Supernatural", "Age Gap", "Bromance"],
+      "networks": ["tvN"],
+      "directors": [
+        {
+          "name": "Lee Eung Bok",
+          "slug": "16002-lee-eung-bok",
+          "url": "https://mydramalist.com/people/16002-lee-eung-bok",
+          "image": null
+        }
+      ],
+      "screenwriters": [
+        {
+          "name": "Kim Eun Sook",
+          "slug": "15928-kim-eun-sook",
+          "url": "https://mydramalist.com/people/15928-kim-eun-sook",
+          "image": null
+        }
+      ],
+      "cast": [
+        {
+          "name": "Gong Yoo",
+          "slug": "440-gong-yoo",
+          "url": "https://mydramalist.com/people/440-gong-yoo",
+          "image": "https://i.mydramalist.com/example_5m.jpg",
+          "character": "Kim Shin / Goblin",
+          "role_group": "Main Role"
+        }
+      ],
+      "aired_start": "2016-12-02",
+      "aired_end": "2017-01-21",
+      "watch_action_fetched": true,
+      "meta_fetched": true
+    },
+    {
+      "id": 23000,
+      "slug": "23000-contoh-movie",
+      "url": "https://mydramalist.com/23000-contoh-movie",
+      "title": "Contoh Film Korea",
+      "status": "completed",
+      "country": "South Korea",
+      "year": 2025,
+      "type": "Movie",
+      "score": 8.5,
+      "episodes_seen": 1,
+      "episodes_total": 1,
+      "date_start": "2026-05-10",
+      "date_finish": "2026-05-10",
+      "date_added": "2026-05-10",
+      "updated_at": "2026-05-10",
+      "times_rewatched": 0,
+      "duration_min": 122,
+      "global_score": 8.1,
+      "ranked": null,
+      "popularity": null,
+      "content_rating": "15+ - Teens 15 or older",
+      "poster": "https://i.mydramalist.com/example_4f.jpg",
+      "genres": ["Thriller", "Mystery"],
+      "tags": ["Plot Twist"],
+      "networks": [],
+      "directors": [],
+      "screenwriters": [],
+      "cast": [],
+      "aired_start": "2025-08-14",
+      "aired_end": "2025-08-14",
+      "watch_action_fetched": true,
+      "meta_fetched": true
+    }
+  ],
+  "errors": []
+}
