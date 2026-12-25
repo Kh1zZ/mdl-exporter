@@ -27,8 +27,8 @@ Lihat contoh struktur output di [`schema.example.json`](./schema.example.json).
 ## Fitur Keamanan & Kenyamanan
 
 - **Shadow DOM UI:** tampilan modal nggak bentrok dengan CSS bawaan MDL maupun userscript lain (mis. BetterMDL).
-- **Rate Limit & Retry:** jeda otomatis antar request (`280–420ms` untuk metadata, `180–320ms` untuk tanggal) + *exponential backoff* untuk HTTP `429`/`502`/`503`.
-- **IndexedDB Cache:** drama lama di-cache 30 hari, drama tahun berjalan 3 hari — export ulang jauh lebih cepat.
+- **Paralel + Auto-Throttle (v1.1.0):** pilih kecepatan **Aman (3×)**, **Normal (6×)**, atau **Cepat (10×)** — Level 2 (`watchaction`), detail drama, dan `/cast` diproses paralel dalam satu pool request dengan live ETA & otomatis menurunkan kecepatan sementara jika MDL mengembalikan HTTP `429`/`502`/`503`.
+- **IndexedDB Cache (Bulk Preload):** cache dibaca sekali di awal (1 transaksi), drama lama di-cache 30 hari, drama tahun berjalan 3 hari — export ulang jauh lebih cepat.
 - **Pause / Resume / Cancel:** aman kalau list kamu ratusan judul.
 - **Privacy Guard:** `watchaction` (tanggal pribadi) otomatis **dimatikan** jika kamu sedang membuka dramalist publik milik orang lain.
 

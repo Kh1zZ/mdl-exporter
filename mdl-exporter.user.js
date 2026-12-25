@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MDL Exporter for MyDramaList
 // @namespace    https://github.com/Kh1zZ/mdl-exporter
-// @version      1.0.0
+// @version      1.1.0
 // @description  Export your MyDramaList drama & movie list (with watch dates, rewatches, runtime, genres, tags, networks, directors, screenwriters, and cast) to a clean JSON file. 100% local in your browser.
 // @author       Kh1zZ
 // @homepageURL  https://github.com/Kh1zZ/mdl-exporter
@@ -25,6 +25,7 @@
   /* -------------------------------------------------------------------------- */
 
   const SCHEMA_VERSION = '1.0.0';
+  const EXPORTER_VERSION = '1.1.0';
   const ORIGIN = window.location.origin;
 
   const DB_NAME = 'mdl_exporter_cache';
@@ -35,8 +36,12 @@
   const TTL_COMPLETE_MS = 30 * 24 * 60 * 60 * 1000; // 30 days for older/finished titles
   const TTL_RECENT_MS = 3 * 24 * 60 * 60 * 1000; // 3 days for current/upcoming year titles
 
-  // Polite rate limiting (ms) between MDL requests
-  const DEFAULT_DELAY_MS = 280;
+  // Concurrent request presets (adaptive throttle shrinks limit on HTTP 429/503)
+  const SPEED_PRESETS = {
+    safe: { label: 'Aman', concurrency: 3, gapMs: 120 },
+    normal: { label: 'Normal', concurrency: 6, gapMs: 40 },
+    fast: { label: 'Cepat', concurrency: 10, gapMs: 0 },
+  };
   const MAX_RETRIES = 3;
 
   // Language-independent MDL list table IDs
@@ -288,6 +293,26 @@
     });
   }
 
+  function cacheGetAll(db) {
+    return new Promise((resolve) => {
+      if (!db) return resolve(new Map());
+      try {
+        const tx = db.transaction(STORE_META, 'readonly');
+        const req = tx.objectStore(STORE_META).getAll();
+        req.onsuccess = () => {
+          const map = new Map();
+          for (const rec of req.result || []) {
+            if (rec && rec.id) map.set(rec.id, rec);
+          }
+          resolve(map);
+        };
+        req.onerror = () => resolve(new Map());
+      } catch {
+        resolve(new Map());
+      }
+    });
+  }
+
   function cachePut(db, record) {
     return new Promise((resolve) => {
       if (!db) return resolve();
@@ -326,47 +351,145 @@
   }
 
   /* -------------------------------------------------------------------------- */
+  /*                        Adaptive Concurrent Scheduler                       */
+  /* -------------------------------------------------------------------------- */
+
+  function createRequestScheduler(maxConcurrency = 6, gapMs = 40, onThrottle = null) {
+    const initialLimit = Math.max(2, maxConcurrency);
+    let currentLimit = initialLimit;
+    let active = 0;
+    let consecutiveOk = 0;
+    let cooldownUntil = 0;
+    const queue = [];
+
+    function drain() {
+      while (active < currentLimit && queue.length > 0) {
+        const task = queue.shift();
+        active++;
+        task();
+      }
+    }
+
+    function acquire(signal) {
+      if (signal && signal.aborted) {
+        return Promise.reject(new DOMException('Aborted', 'AbortError'));
+      }
+      if (active < currentLimit && queue.length === 0) {
+        active++;
+        return Promise.resolve();
+      }
+      return new Promise((resolve, reject) => {
+        const start = () => {
+          if (signal && signal.aborted) {
+            active--;
+            drain();
+            reject(new DOMException('Aborted', 'AbortError'));
+            return;
+          }
+          resolve();
+        };
+        queue.push(start);
+      });
+    }
+
+    function release() {
+      active = Math.max(0, active - 1);
+      drain();
+    }
+
+    function reportSuccess() {
+      consecutiveOk++;
+      if (currentLimit < initialLimit && consecutiveOk >= 14) {
+        currentLimit = Math.min(initialLimit, currentLimit + 1);
+        consecutiveOk = 0;
+      }
+    }
+
+    function reportThrottle(waitMs) {
+      consecutiveOk = 0;
+      const newLimit = Math.max(2, Math.floor(currentLimit / 2));
+      currentLimit = newLimit;
+      cooldownUntil = Math.max(cooldownUntil, Date.now() + waitMs);
+      if (onThrottle) onThrottle(currentLimit, waitMs);
+    }
+
+    async function run(fn, signal) {
+      await acquire(signal);
+      try {
+        const now = Date.now();
+        if (cooldownUntil > now) {
+          await sleep(cooldownUntil - now);
+        }
+        if (gapMs > 0) {
+          await sleep(Math.floor(gapMs * (0.5 + Math.random())));
+        }
+        if (signal && signal.aborted) {
+          throw new DOMException('Aborted', 'AbortError');
+        }
+        return await fn();
+      } finally {
+        release();
+      }
+    }
+
+    return {
+      run,
+      reportSuccess,
+      reportThrottle,
+      getLimit: () => currentLimit,
+      isCoolingDown: () => Date.now() < cooldownUntil,
+    };
+  }
+
+  /* -------------------------------------------------------------------------- */
   /*                              Network Fetching                              */
   /* -------------------------------------------------------------------------- */
 
-  async function fetchWithRetry(url, { asJson = false, headers = {}, signal } = {}) {
+  async function fetchWithRetry(url, { asJson = false, headers = {}, signal, scheduler = null } = {}) {
     let lastError = null;
     for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
       if (signal && signal.aborted) {
         throw new DOMException('Aborted', 'AbortError');
       }
       try {
-        const res = await fetch(url, {
-          method: 'GET',
-          credentials: 'same-origin',
-          headers: {
-            Accept: asJson ? 'application/json, text/plain, */*' : 'text/html,application/xhtml+xml',
-            ...headers,
-          },
-          signal,
-        });
+        const exec = async () => {
+          const res = await fetch(url, {
+            method: 'GET',
+            credentials: 'same-origin',
+            headers: {
+              Accept: asJson ? 'application/json, text/plain, */*' : 'text/html,application/xhtml+xml',
+              ...headers,
+            },
+            signal,
+          });
 
-        if (res.status === 429 || res.status === 503 || res.status === 502) {
-          const retryAfter = parseInt(res.headers.get('Retry-After') || '', 10);
-          const waitMs = Number.isFinite(retryAfter)
-            ? retryAfter * 1000
-            : 1500 * Math.pow(2, attempt);
-          if (attempt < MAX_RETRIES) {
-            await sleep(waitMs);
-            continue;
+          if (res.status === 429 || res.status === 503 || res.status === 502) {
+            const retryAfter = parseInt(res.headers.get('Retry-After') || '', 10);
+            const waitMs = Number.isFinite(retryAfter)
+              ? retryAfter * 1000
+              : 1500 * Math.pow(2, attempt);
+            if (scheduler) scheduler.reportThrottle(waitMs);
+            const err = new Error(`HTTP ${res.status} for ${url}`);
+            err.retryAfterMs = waitMs;
+            err.isThrottle = true;
+            throw err;
           }
-        }
 
-        if (!res.ok) {
-          throw new Error(`HTTP ${res.status} for ${url}`);
-        }
+          if (!res.ok) {
+            throw new Error(`HTTP ${res.status} for ${url}`);
+          }
 
-        return asJson ? await res.json() : await res.text();
+          if (scheduler) scheduler.reportSuccess();
+          return asJson ? await res.json() : await res.text();
+        };
+
+        return scheduler ? await scheduler.run(exec, signal) : await exec();
       } catch (err) {
         if (err && err.name === 'AbortError') throw err;
         lastError = err;
         if (attempt < MAX_RETRIES) {
-          await sleep(1000 * Math.pow(2, attempt));
+          const waitMs = err && err.isThrottle ? err.retryAfterMs : 800 * Math.pow(2, attempt);
+          await sleep(waitMs);
         }
       }
     }
@@ -535,7 +658,7 @@
   /*                   Level 2: Personal Watchaction API Fetch                  */
   /* -------------------------------------------------------------------------- */
 
-  async function fetchWatchAction(id, token, signal) {
+  async function fetchWatchAction(id, token, signal, scheduler = null) {
     const params = new URLSearchParams({ lang: 'en-US' });
     if (token) params.set('token', token);
 
@@ -547,7 +670,7 @@
     }
 
     const url = `${ORIGIN}/v1/users/watchaction/${id}?${params.toString()}`;
-    const json = await fetchWithRetry(url, { asJson: true, headers, signal });
+    const json = await fetchWithRetry(url, { asJson: true, headers, signal, scheduler });
     const d = json && json.data ? json.data : null;
     if (!d || typeof d !== 'object') return null;
 
@@ -755,29 +878,31 @@
     };
   }
 
-  async function fetchDramaMetadata(item, includeFullCast, signal) {
+  async function fetchDramaMetadata(item, includeFullCast, signal, scheduler = null) {
     if (!item.slug) return null;
     const detailUrl = `${ORIGIN}/${item.slug}`;
-    const detailHtml = await fetchWithRetry(detailUrl, { signal });
+    const castUrl = `${ORIGIN}/${item.slug}/cast`;
+
+    const detailPromise = fetchWithRetry(detailUrl, { signal, scheduler });
+    const castPromise = includeFullCast
+      ? fetchWithRetry(castUrl, { signal, scheduler }).catch((err) => {
+          if (err && err.name === 'AbortError') throw err;
+          return null;
+        })
+      : Promise.resolve(null);
+
+    const [detailHtml, castHtml] = await Promise.all([detailPromise, castPromise]);
     const meta = parseDramaDetailDoc(parseHtml(detailHtml));
 
     let hasFullCast = false;
-    if (includeFullCast) {
-      await sleep(jitter(180));
-      try {
-        const castUrl = `${ORIGIN}/${item.slug}/cast`;
-        const castHtml = await fetchWithRetry(castUrl, { signal });
-        const castData = parseCastPageDoc(parseHtml(castHtml));
-        if (castData.cast.length > 0) {
-          meta.cast = castData.cast;
-        }
-        meta.directors = dedupePeople([...meta.directors, ...castData.directors]);
-        meta.screenwriters = dedupePeople([...meta.screenwriters, ...castData.screenwriters]);
-        hasFullCast = true;
-      } catch (err) {
-        if (err && err.name === 'AbortError') throw err;
-        // Keep preview cast & sidebar crew if /cast fails
+    if (includeFullCast && castHtml) {
+      const castData = parseCastPageDoc(parseHtml(castHtml));
+      if (castData.cast.length > 0) {
+        meta.cast = castData.cast;
       }
+      meta.directors = dedupePeople([...meta.directors, ...castData.directors]);
+      meta.screenwriters = dedupePeople([...meta.screenwriters, ...castData.screenwriters]);
+      hasFullCast = true;
     }
 
     return {
@@ -978,6 +1103,43 @@
       .opt input { margin-top: 2px; accent-color: #6366f1; }
       .opt small { display: block; color: #94a3b8; font-size: 11px; margin-top: 2px; }
       .opt.disabled { opacity: 0.55; cursor: not-allowed; }
+      .speed-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 9px 12px;
+        border-radius: 10px;
+        background: #1e293b;
+        border: 1px solid #334155;
+        font-size: 12px;
+      }
+      .speed-label { color: #cbd5e1; font-weight: 600; }
+      .speed-pills { display: flex; gap: 6px; }
+      .speed-pill {
+        border: 1px solid #475569;
+        background: #0f172a;
+        color: #cbd5e1;
+        border-radius: 999px;
+        padding: 4px 10px;
+        font-size: 11px;
+        font-weight: 600;
+        cursor: pointer;
+        transition: all 0.15s ease;
+      }
+      .speed-pill:hover:not(:disabled) { border-color: #818cf8; color: #fff; }
+      .speed-pill.active {
+        border-color: #6366f1;
+        background: linear-gradient(135deg, #2563eb 0%, #7c3aed 100%);
+        color: #fff;
+      }
+      .speed-pill:disabled { opacity: 0.45; cursor: not-allowed; }
+      .throttle-note {
+        display: none;
+        font-size: 11px;
+        color: #fcd34d;
+      }
+      .throttle-note.show { display: block; }
       .progress-box {
         display: none;
         flex-direction: column;
@@ -1097,7 +1259,7 @@
           <div class="header">
             <div>
               <h2 class="title" id="mdlwTitle">MDL Exporter</h2>
-              <div class="subtitle">v${SCHEMA_VERSION} • 100% local in your browser</div>
+              <div class="subtitle">v${EXPORTER_VERSION} • 100% local in your browser</div>
             </div>
             <button class="close-btn" id="closeBtn" title="Close">&times;</button>
           </div>
@@ -1135,7 +1297,7 @@
                 <input type="checkbox" id="optFullCast" checked />
                 <span>
                   <b>Ambil Halaman /cast Lengkap</b>
-                  <small>Direkomendasikan agar Favorite Actor, Supporting MVP, Director & Screenwriter lebih akurat.</small>
+                  <small>Lebih akurat untuk Favorite Actor & Supporting MVP. Matikan kalau mau lebih cepat (director & top cast tetap ikut).</small>
                 </span>
               </label>
 
@@ -1146,6 +1308,15 @@
                   <small>Default mati biar lebih cepat (jumlah & judul tetap ikut diexport untuk stat "Gunung TBW").</small>
                 </span>
               </label>
+
+              <div class="speed-row">
+                <span class="speed-label">⚡ Kecepatan</span>
+                <div class="speed-pills" id="speedPills">
+                  <button type="button" class="speed-pill" data-speed="safe">Aman (3×)</button>
+                  <button type="button" class="speed-pill active" data-speed="normal">Normal (6×)</button>
+                  <button type="button" class="speed-pill" data-speed="fast">Cepat (10×)</button>
+                </div>
+              </div>
             </div>
 
             <div class="progress-box" id="progressBox">
@@ -1156,15 +1327,17 @@
               <div class="bar-bg"><div class="bar-fill" id="barFill"></div></div>
               <div class="stats-line">
                 <span id="countLabel">0 / 0</span>
-                <span id="cacheLabel">Cache hit: 0</span>
+                <span id="etaLabel">ETA: —</span>
+                <span id="cacheLabel">Cache: 0</span>
                 <span id="errLabel">Error: 0</span>
               </div>
+              <div class="throttle-note" id="throttleNote"></div>
             </div>
 
             <div class="done-msg" id="doneMsg"></div>
 
             <div class="note">
-              Data tidak dikirim ke server mana pun. Request diberi jeda otomatis agar tetap ramah ke server MyDramaList.
+              Data tidak dikirim ke server mana pun. Request diproses paralel dengan auto-throttle agar tetap ramah ke server MyDramaList.
               Jangan tutup tab selama proses export berlangsung.
             </div>
           </div>
@@ -1193,19 +1366,31 @@
       optMeta: shadow.getElementById('optMeta'),
       optFullCast: shadow.getElementById('optFullCast'),
       optIncludePlanned: shadow.getElementById('optIncludePlanned'),
+      speedPills: Array.from(shadow.querySelectorAll('.speed-pill')),
       progressBox: shadow.getElementById('progressBox'),
       phaseLabel: shadow.getElementById('phaseLabel'),
       pctLabel: shadow.getElementById('pctLabel'),
       barFill: shadow.getElementById('barFill'),
       countLabel: shadow.getElementById('countLabel'),
+      etaLabel: shadow.getElementById('etaLabel'),
       cacheLabel: shadow.getElementById('cacheLabel'),
       errLabel: shadow.getElementById('errLabel'),
+      throttleNote: shadow.getElementById('throttleNote'),
       doneMsg: shadow.getElementById('doneMsg'),
       clearCacheBtn: shadow.getElementById('clearCacheBtn'),
       pauseBtn: shadow.getElementById('pauseBtn'),
       cancelBtn: shadow.getElementById('cancelBtn'),
       startBtn: shadow.getElementById('startBtn'),
     };
+
+    let selectedSpeed = 'normal';
+    els.speedPills.forEach((pill) => {
+      pill.addEventListener('click', () => {
+        if (running) return;
+        selectedSpeed = pill.dataset.speed || 'normal';
+        els.speedPills.forEach((p) => p.classList.toggle('active', p === pill));
+      });
+    });
 
     // Sync Full Cast checkbox with Meta checkbox
     els.optMeta.addEventListener('change', () => {
@@ -1235,15 +1420,28 @@
       els.optMeta.disabled = active;
       els.optFullCast.disabled = active || !els.optMeta.checked;
       els.optIncludePlanned.disabled = active || !els.optMeta.checked;
+      els.speedPills.forEach((p) => {
+        p.disabled = active;
+      });
     }
 
-    function setProgress(phase, current, total, cacheHits, errors) {
+    function formatEta(seconds) {
+      if (!Number.isFinite(seconds) || seconds < 0) return '—';
+      const s = Math.ceil(seconds);
+      if (s < 60) return `~${s}d`;
+      const m = Math.floor(s / 60);
+      const rem = s % 60;
+      return `~${m}m ${rem}d`;
+    }
+
+    function setProgress(phase, current, total, cacheHits, errors, etaText = '—') {
       const pct = total > 0 ? Math.min(100, Math.round((current / total) * 100)) : 0;
       els.phaseLabel.textContent = phase;
       els.pctLabel.textContent = `${pct}%`;
       els.barFill.style.width = `${pct}%`;
       els.countLabel.textContent = `${current} / ${total}`;
-      els.cacheLabel.textContent = `Cache hit: ${cacheHits}`;
+      els.etaLabel.textContent = `ETA: ${etaText}`;
+      els.cacheLabel.textContent = `Cache: ${cacheHits}`;
       els.errLabel.textContent = `Error: ${errors}`;
     }
 
@@ -1287,6 +1485,8 @@
 
     els.startBtn.addEventListener('click', async () => {
       els.doneMsg.classList.remove('show');
+      els.throttleNote.classList.remove('show');
+      els.throttleNote.textContent = '';
       els.progressBox.classList.add('active');
       paused = false;
       els.pauseBtn.textContent = 'Pause';
@@ -1297,12 +1497,27 @@
       const doMeta = els.optMeta.checked;
       const doFullCast = doMeta && els.optFullCast.checked;
       const includePlanned = els.optIncludePlanned.checked;
+      const preset = SPEED_PRESETS[selectedSpeed] || SPEED_PRESETS.normal;
       const token = getCookie('jl_sess');
 
       const startedAt = Date.now();
       let cacheHits = 0;
       let errors = 0;
       const failedItems = [];
+      let throttleTimer = null;
+
+      const scheduler = createRequestScheduler(
+        preset.concurrency,
+        preset.gapMs,
+        (newLimit) => {
+          els.throttleNote.textContent = `⚠ MDL sedang sibuk — auto-throttle ke ${newLimit}× biar aman.`;
+          els.throttleNote.classList.add('show');
+          if (throttleTimer) clearTimeout(throttleTimer);
+          throttleTimer = setTimeout(() => {
+            els.throttleNote.classList.remove('show');
+          }, 8000);
+        }
+      );
 
       setRunningState(true);
 
@@ -1310,7 +1525,7 @@
         const db = await openCacheDB().catch(() => null);
 
         // STEP 1: Collect full dramalist
-        setProgress('Step 1: Membaca dramalist...', 0, 1, cacheHits, errors);
+        setProgress('Membaca dramalist...', 0, 1, cacheHits, errors);
         const items = await collectFullDramalist(
           viewedUser,
           (msg) => setProgress(msg, 0, 1, cacheHits, errors),
@@ -1329,108 +1544,143 @@
           return it.status !== 'plan_to_watch' && it.status !== 'not_interested';
         });
 
-        // STEP 2: Level 2 watchaction (dates & rewatches)
-        if (doDates) {
-          for (let i = 0; i < targets.length; i++) {
-            await waitIfPaused();
-            if (signal.aborted) throw new DOMException('Aborted', 'AbortError');
+        // STEP 2: Single bulk cache preload (1 IndexedDB transaction)
+        const cacheMap = doMeta ? await cacheGetAll(db) : new Map();
+        const jobs = [];
+        let completed = 0;
 
-            const item = targets[i];
-            setProgress(
-              `Step 2: Tanggal & rewatch (${item.title.slice(0, 26)}${item.title.length > 26 ? '…' : ''})`,
-              i,
-              targets.length,
-              cacheHits,
-              errors
-            );
+        for (const item of targets) {
+          const cached = doMeta ? cacheMap.get(item.id) || null : null;
+          let needsMeta = doMeta;
 
-            try {
-              const wa = await fetchWatchAction(item.id, token, signal);
-              if (wa) {
-                if (wa.date_start) item.date_start = wa.date_start;
-                if (wa.date_finish) item.date_finish = wa.date_finish;
-                item.times_rewatched = wa.times_rewatched;
-                if (!item.score && wa.score) item.score = wa.score;
-                if (wa.episodes_seen !== null && wa.episodes_seen !== undefined) {
-                  item.episodes_seen = Math.max(item.episodes_seen, wa.episodes_seen);
-                }
-                if (wa.updated_at) item.updated_at = wa.updated_at;
-                if (wa.date_added) item.date_added = wa.date_added;
-                item.watch_action_fetched = true;
-              }
-            } catch (err) {
-              if (err && err.name === 'AbortError') throw err;
-              errors++;
-              failedItems.push({ id: item.id, title: item.title, stage: 'watchaction', error: String(err.message || err) });
-            }
-
-            if (i < targets.length - 1) {
-              await sleep(jitter(180));
-            }
+          if (doMeta && isCacheFresh(cached, doFullCast)) {
+            applyMetaToItem(item, cached);
+            cacheHits++;
+            needsMeta = false;
           }
-          setProgress('Step 2 selesai!', targets.length, targets.length, cacheHits, errors);
+
+          if (doDates || needsMeta) {
+            jobs.push({ item, cached, needsDates: doDates, needsMeta });
+          } else {
+            completed++;
+          }
         }
 
-        // STEP 3: Level 3 metadata & /cast (with IndexedDB cache)
-        if (doMeta) {
-          for (let i = 0; i < targets.length; i++) {
+        const totalJobs = jobs.length;
+        const netStartedAt = Date.now();
+        let netCompleted = 0;
+        let nextIndex = 0;
+
+        function computeEta() {
+          if (netCompleted < 2) return 'menghitung...';
+          const elapsedSec = (Date.now() - netStartedAt) / 1000;
+          if (elapsedSec <= 0) return '—';
+          const rate = netCompleted / elapsedSec;
+          const remaining = Math.max(0, totalJobs - netCompleted);
+          return `${formatEta(remaining / rate)} (${rate.toFixed(1)}/d)`;
+        }
+
+        function shortTitle(t) {
+          return t.length > 24 ? `${t.slice(0, 24)}…` : t;
+        }
+
+        setProgress(
+          totalJobs > 0
+            ? `Memproses paralel (${preset.concurrency}×)...`
+            : 'Semua metadata sudah ada di cache!',
+          completed,
+          targets.length,
+          cacheHits,
+          errors,
+          totalJobs > 0 ? 'menghitung...' : '0d'
+        );
+
+        // STEP 3: Unified concurrent worker pool (Level 2 + Level 3 overlapped per title)
+        const workerCount = Math.min(totalJobs, Math.max(2, preset.concurrency));
+        const workers = Array.from({ length: workerCount }, async () => {
+          while (true) {
             await waitIfPaused();
             if (signal.aborted) throw new DOMException('Aborted', 'AbortError');
 
-            const item = targets[i];
-            const cached = await cacheGet(db, item.id);
+            const idx = nextIndex++;
+            if (idx >= totalJobs) break;
 
-            if (isCacheFresh(cached, doFullCast)) {
-              applyMetaToItem(item, cached);
-              cacheHits++;
-              setProgress(
-                `Step 3: Metadata [cache] (${item.title.slice(0, 22)}${item.title.length > 22 ? '…' : ''})`,
-                i + 1,
-                targets.length,
-                cacheHits,
-                errors
+            const { item, cached, needsDates, needsMeta } = jobs[idx];
+            const tasks = [];
+
+            if (needsDates) {
+              tasks.push(
+                fetchWatchAction(item.id, token, signal, scheduler)
+                  .then((wa) => {
+                    if (wa) {
+                      if (wa.date_start) item.date_start = wa.date_start;
+                      if (wa.date_finish) item.date_finish = wa.date_finish;
+                      item.times_rewatched = wa.times_rewatched;
+                      if (!item.score && wa.score) item.score = wa.score;
+                      if (wa.episodes_seen !== null && wa.episodes_seen !== undefined) {
+                        item.episodes_seen = Math.max(item.episodes_seen, wa.episodes_seen);
+                      }
+                      if (wa.updated_at) item.updated_at = wa.updated_at;
+                      if (wa.date_added) item.date_added = wa.date_added;
+                      item.watch_action_fetched = true;
+                    }
+                  })
+                  .catch((err) => {
+                    if (err && err.name === 'AbortError') throw err;
+                    errors++;
+                    failedItems.push({
+                      id: item.id,
+                      title: item.title,
+                      stage: 'watchaction',
+                      error: String(err.message || err),
+                    });
+                  })
               );
-              continue;
             }
 
+            if (needsMeta) {
+              tasks.push(
+                fetchDramaMetadata(item, doFullCast, signal, scheduler)
+                  .then(async (meta) => {
+                    if (meta) {
+                      applyMetaToItem(item, meta);
+                      await cachePut(db, meta);
+                    }
+                  })
+                  .catch((err) => {
+                    if (err && err.name === 'AbortError') throw err;
+                    if (cached) {
+                      applyMetaToItem(item, cached);
+                      cacheHits++;
+                    }
+                    errors++;
+                    failedItems.push({
+                      id: item.id,
+                      title: item.title,
+                      stage: 'metadata',
+                      error: String(err.message || err),
+                    });
+                  })
+              );
+            }
+
+            await Promise.all(tasks);
+            if (signal.aborted) throw new DOMException('Aborted', 'AbortError');
+
+            completed++;
+            netCompleted++;
             setProgress(
-              `Step 3: Metadata (${item.title.slice(0, 26)}${item.title.length > 26 ? '…' : ''})`,
-              i,
+              `(${scheduler.getLimit()}×) ${shortTitle(item.title)}`,
+              completed,
               targets.length,
               cacheHits,
-              errors
+              errors,
+              computeEta()
             );
-
-            try {
-              const meta = await fetchDramaMetadata(item, doFullCast, signal);
-              if (meta) {
-                applyMetaToItem(item, meta);
-                await cachePut(db, meta);
-              }
-            } catch (err) {
-              if (err && err.name === 'AbortError') throw err;
-              // Fallback to stale cache if available
-              if (cached) {
-                applyMetaToItem(item, cached);
-                cacheHits++;
-              }
-              errors++;
-              failedItems.push({ id: item.id, title: item.title, stage: 'metadata', error: String(err.message || err) });
-            }
-
-            setProgress(
-              `Step 3: Metadata (${item.title.slice(0, 26)}${item.title.length > 26 ? '…' : ''})`,
-              i + 1,
-              targets.length,
-              cacheHits,
-              errors
-            );
-
-            if (i < targets.length - 1) {
-              await sleep(jitter(DEFAULT_DELAY_MS));
-            }
           }
-        }
+        });
+
+        await Promise.all(workers);
 
         // STEP 4: Build payload & download
         const payload = {
@@ -1444,6 +1694,8 @@
             is_own_list: isOwnList,
           },
           options: {
+            exporter_version: EXPORTER_VERSION,
+            speed_preset: selectedSpeed,
             fetched_dates: doDates,
             fetched_metadata: doMeta,
             fetched_full_cast: doFullCast,
@@ -1462,9 +1714,9 @@
         const filename = `mdl-export-${safeUser}-${dateStamp}.json`;
 
         downloadJson(payload, filename);
-        setProgress('Selesai! File JSON didownload.', targets.length, targets.length, cacheHits, errors);
+        setProgress('Selesai! File JSON didownload.', targets.length, targets.length, cacheHits, errors, '0d');
 
-        const extraNote = errors > 0 ? ` (${errors} judul gagal sebagian — tercatat di field "errors").` : '';
+        const extraNote = errors > 0 ? ` (${errors} error kecil — tercatat di field "errors").` : '';
         showMessage(
           `Berhasil export ${items.length} judul ke ${filename} dalam ${payload.options.duration_seconds} detik.${extraNote}`
         );
@@ -1477,6 +1729,7 @@
           els.phaseLabel.textContent = 'Error';
         }
       } finally {
+        if (throttleTimer) clearTimeout(throttleTimer);
         setRunningState(false);
         abortController = null;
       }
