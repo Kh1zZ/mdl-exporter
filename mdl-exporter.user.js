@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MDL Exporter for MyDramaList
 // @namespace    https://github.com/Kh1zZ/mdl-exporter
-// @version      1.1.0
+// @version      1.2.0
 // @description  Export your MyDramaList drama & movie list (with watch dates, rewatches, runtime, genres, tags, networks, directors, screenwriters, and cast) to a clean JSON file. 100% local in your browser.
 // @author       Kh1zZ
 // @homepageURL  https://github.com/Kh1zZ/mdl-exporter
@@ -25,7 +25,7 @@
   /* -------------------------------------------------------------------------- */
 
   const SCHEMA_VERSION = '1.0.0';
-  const EXPORTER_VERSION = '1.1.0';
+  const EXPORTER_VERSION = '1.2.0';
   const ORIGIN = window.location.origin;
 
   const DB_NAME = 'mdl_exporter_cache';
@@ -38,9 +38,9 @@
 
   // Concurrent request presets (adaptive throttle shrinks limit on HTTP 429/503)
   const SPEED_PRESETS = {
-    safe: { label: 'Aman', concurrency: 3, gapMs: 120 },
+    safe: { label: 'Safe', concurrency: 3, gapMs: 120 },
     normal: { label: 'Normal', concurrency: 6, gapMs: 40 },
-    fast: { label: 'Cepat', concurrency: 10, gapMs: 0 },
+    fast: { label: 'Fast', concurrency: 10, gapMs: 0 },
   };
   const MAX_RETRIES = 3;
 
@@ -1269,10 +1269,10 @@
               <span class="badge">List: <b>@${escapeHtml(viewedUser)}</b></span>
               ${
                 isOwnList && hasSessionToken
-                  ? '<span class="badge ok">✓ Akun sendiri (tanggal tersedia)</span>'
+                  ? '<span class="badge ok">✓ Your list (watch dates available)</span>'
                   : isOwnList
-                  ? '<span class="badge warn">⚠ Session token tidak ditemukan</span>'
-                  : '<span class="badge warn">ℹ List publik orang lain (tanpa tanggal pribadi)</span>'
+                  ? '<span class="badge warn">⚠ Session token not found</span>'
+                  : '<span class="badge warn">ℹ Public list (no personal watch dates)</span>'
               }
             </div>
 
@@ -1280,48 +1280,48 @@
               <label class="opt ${isOwnList && hasSessionToken ? '' : 'disabled'}">
                 <input type="checkbox" id="optDates" ${isOwnList && hasSessionToken ? 'checked' : 'disabled'} />
                 <span>
-                  <b>Ambil Tanggal Nonton & Rewatch</b>
-                  <small>Level 2 (<code>watchaction</code>): start date, finish date, times rewatched. Wajib untuk filter tahun & Monthly Activity.</small>
+                  <b>Fetch Watch Dates & Rewatches</b>
+                  <small>Level 2 (<code>watchaction</code>): start date, finish date, and times rewatched. Required for yearly filtering & Monthly Activity.</small>
                 </span>
               </label>
 
               <label class="opt">
                 <input type="checkbox" id="optMeta" checked />
                 <span>
-                  <b>Ambil Metadata Drama (Genre, Runtime, Director, Tags)</b>
-                  <small>Level 3: di-cache otomatis di browser (IndexedDB), jadi export berikutnya jauh lebih cepat.</small>
+                  <b>Fetch Drama Metadata (Genres, Runtime, Director, Tags)</b>
+                  <small>Level 3: automatically cached in your browser (IndexedDB), making future exports much faster.</small>
                 </span>
               </label>
 
               <label class="opt">
                 <input type="checkbox" id="optFullCast" checked />
                 <span>
-                  <b>Ambil Halaman /cast Lengkap</b>
-                  <small>Lebih akurat untuk Favorite Actor & Supporting MVP. Matikan kalau mau lebih cepat (director & top cast tetap ikut).</small>
+                  <b>Fetch Full /cast Page</b>
+                  <small>More accurate for Favorite Actor & Supporting MVP. Turn off for faster exports (director & top cast are still included).</small>
                 </span>
               </label>
 
               <label class="opt">
                 <input type="checkbox" id="optIncludePlanned" />
                 <span>
-                  <b>Sertakan Metadata untuk Plan to Watch & Not Interested</b>
-                  <small>Default mati biar lebih cepat (jumlah & judul tetap ikut diexport untuk stat "Gunung TBW").</small>
+                  <b>Include Metadata for Plan to Watch & Not Interested</b>
+                  <small>Off by default for speed (counts and titles are still exported for watchlist stats).</small>
                 </span>
               </label>
 
               <div class="speed-row">
-                <span class="speed-label">⚡ Kecepatan</span>
+                <span class="speed-label">⚡ Speed</span>
                 <div class="speed-pills" id="speedPills">
-                  <button type="button" class="speed-pill" data-speed="safe">Aman (3×)</button>
+                  <button type="button" class="speed-pill" data-speed="safe">Safe (3×)</button>
                   <button type="button" class="speed-pill active" data-speed="normal">Normal (6×)</button>
-                  <button type="button" class="speed-pill" data-speed="fast">Cepat (10×)</button>
+                  <button type="button" class="speed-pill" data-speed="fast">Fast (10×)</button>
                 </div>
               </div>
             </div>
 
             <div class="progress-box" id="progressBox">
               <div class="progress-top">
-                <span id="phaseLabel">Menyiapkan...</span>
+                <span id="phaseLabel">Preparing...</span>
                 <span id="pctLabel">0%</span>
               </div>
               <div class="bar-bg"><div class="bar-fill" id="barFill"></div></div>
@@ -1337,17 +1337,17 @@
             <div class="done-msg" id="doneMsg"></div>
 
             <div class="note">
-              Data tidak dikirim ke server mana pun. Request diproses paralel dengan auto-throttle agar tetap ramah ke server MyDramaList.
-              Jangan tutup tab selama proses export berlangsung.
+              No data is sent to any external server. Requests run in parallel with auto-throttle to stay friendly to MyDramaList.
+              Please keep this tab open until the export finishes.
             </div>
           </div>
 
           <div class="footer">
-            <button class="btn btn-ghost" id="clearCacheBtn" title="Hapus cache metadata drama di browser">Reset Cache</button>
+            <button class="btn btn-ghost" id="clearCacheBtn" title="Clear cached drama metadata in your browser">Reset Cache</button>
             <div class="btn-group">
               <button class="btn" id="pauseBtn" style="display:none;">Pause</button>
               <button class="btn btn-danger" id="cancelBtn" style="display:none;">Cancel</button>
-              <button class="btn btn-primary" id="startBtn">Mulai Export JSON</button>
+              <button class="btn btn-primary" id="startBtn">Export JSON</button>
             </div>
           </div>
         </div>
@@ -1428,10 +1428,10 @@
     function formatEta(seconds) {
       if (!Number.isFinite(seconds) || seconds < 0) return '—';
       const s = Math.ceil(seconds);
-      if (s < 60) return `~${s}d`;
+      if (s < 60) return `~${s}s`;
       const m = Math.floor(s / 60);
       const rem = s % 60;
-      return `~${m}m ${rem}d`;
+      return `~${m}m ${rem}s`;
     }
 
     function setProgress(phase, current, total, cacheHits, errors, etaText = '—') {
@@ -1454,7 +1454,7 @@
     els.fabBtn.addEventListener('click', () => els.backdrop.classList.add('open'));
     els.closeBtn.addEventListener('click', () => {
       if (running) {
-        const ok = window.confirm('Export sedang berjalan. Yakin ingin menutup? (Proses akan dibatalkan)');
+        const ok = window.confirm('Export is currently running. Close anyway? (This will cancel the export.)');
         if (!ok) return;
         if (abortController) abortController.abort();
       }
@@ -1480,7 +1480,7 @@
     els.clearCacheBtn.addEventListener('click', async () => {
       const db = await openCacheDB().catch(() => null);
       await cacheClear(db);
-      showMessage('Cache metadata drama di browser berhasil dihapus.');
+      showMessage('Cached drama metadata cleared from your browser.');
     });
 
     els.startBtn.addEventListener('click', async () => {
@@ -1510,7 +1510,7 @@
         preset.concurrency,
         preset.gapMs,
         (newLimit) => {
-          els.throttleNote.textContent = `⚠ MDL sedang sibuk — auto-throttle ke ${newLimit}× biar aman.`;
+          els.throttleNote.textContent = `⚠ MyDramaList is busy — auto-throttling to ${newLimit}× for safety.`;
           els.throttleNote.classList.add('show');
           if (throttleTimer) clearTimeout(throttleTimer);
           throttleTimer = setTimeout(() => {
@@ -1525,7 +1525,7 @@
         const db = await openCacheDB().catch(() => null);
 
         // STEP 1: Collect full dramalist
-        setProgress('Membaca dramalist...', 0, 1, cacheHits, errors);
+        setProgress('Reading dramalist...', 0, 1, cacheHits, errors);
         const items = await collectFullDramalist(
           viewedUser,
           (msg) => setProgress(msg, 0, 1, cacheHits, errors),
@@ -1534,7 +1534,7 @@
 
         if (!items.length) {
           throw new Error(
-            'Tidak ada judul yang ditemukan. Pastikan kamu berada di halaman /dramalist/<username> dan list tidak terkunci.'
+            'No titles found. Make sure you are on /dramalist/<username> and the list is accessible.'
           );
         }
 
@@ -1572,12 +1572,12 @@
         let nextIndex = 0;
 
         function computeEta() {
-          if (netCompleted < 2) return 'menghitung...';
+          if (netCompleted < 2) return 'calculating...';
           const elapsedSec = (Date.now() - netStartedAt) / 1000;
           if (elapsedSec <= 0) return '—';
           const rate = netCompleted / elapsedSec;
           const remaining = Math.max(0, totalJobs - netCompleted);
-          return `${formatEta(remaining / rate)} (${rate.toFixed(1)}/d)`;
+          return `${formatEta(remaining / rate)} (${rate.toFixed(1)}/s)`;
         }
 
         function shortTitle(t) {
@@ -1586,13 +1586,13 @@
 
         setProgress(
           totalJobs > 0
-            ? `Memproses paralel (${preset.concurrency}×)...`
-            : 'Semua metadata sudah ada di cache!',
+            ? `Fetching in parallel (${preset.concurrency}×)...`
+            : 'All metadata loaded from cache!',
           completed,
           targets.length,
           cacheHits,
           errors,
-          totalJobs > 0 ? 'menghitung...' : '0d'
+          totalJobs > 0 ? 'calculating...' : '0s'
         );
 
         // STEP 3: Unified concurrent worker pool (Level 2 + Level 3 overlapped per title)
@@ -1714,18 +1714,18 @@
         const filename = `mdl-export-${safeUser}-${dateStamp}.json`;
 
         downloadJson(payload, filename);
-        setProgress('Selesai! File JSON didownload.', targets.length, targets.length, cacheHits, errors, '0d');
+        setProgress('Done! JSON file downloaded.', targets.length, targets.length, cacheHits, errors, '0s');
 
-        const extraNote = errors > 0 ? ` (${errors} error kecil — tercatat di field "errors").` : '';
+        const extraNote = errors > 0 ? ` (${errors} minor error(s) — logged in "errors").` : '';
         showMessage(
-          `Berhasil export ${items.length} judul ke ${filename} dalam ${payload.options.duration_seconds} detik.${extraNote}`
+          `Exported ${items.length} titles to ${filename} in ${payload.options.duration_seconds}s.${extraNote}`
         );
       } catch (err) {
         if (err && err.name === 'AbortError') {
-          showMessage('Export dibatalkan oleh user.', true);
-          els.phaseLabel.textContent = 'Dibatalkan';
+          showMessage('Export cancelled by user.', true);
+          els.phaseLabel.textContent = 'Cancelled';
         } else {
-          showMessage(`Gagal export: ${err.message || err}`, true);
+          showMessage(`Export failed: ${err.message || err}`, true);
           els.phaseLabel.textContent = 'Error';
         }
       } finally {

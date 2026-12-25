@@ -3,9 +3,9 @@
   "exported_at": "2026-12-25T10:20:00.000Z",
   "exporter": "mdl-exporter-userscript",
   "profile": {
-    "username": "contoh_user",
-    "url": "https://mydramalist.com/profile/contoh_user",
-    "dramalist_url": "https://mydramalist.com/dramalist/contoh_user",
+    "username": "example_user",
+    "url": "https://mydramalist.com/profile/example_user",
+    "dramalist_url": "https://mydramalist.com/dramalist/example_user",
     "is_own_list": true
   },
   "options": {
@@ -91,9 +91,9 @@
     },
     {
       "id": 23000,
-      "slug": "23000-contoh-movie",
-      "url": "https://mydramalist.com/23000-contoh-movie",
-      "title": "Contoh Film Korea",
+      "slug": "23000-example-movie",
+      "url": "https://mydramalist.com/23000-example-movie",
+      "title": "Example Korean Movie",
       "status": "completed",
       "country": "South Korea",
       "year": 2025,
