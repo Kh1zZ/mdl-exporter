@@ -28,6 +28,7 @@ See [`schema.example.json`](./schema.example.json) for a full example output.
 
 - **Shadow DOM UI:** isolated modal styles that won't conflict with MyDramaList or other userscripts (e.g. BetterMDL).
 - **Parallel Fetching + Auto-Throttle (v1.2.0):** choose **Safe (3×)**, **Normal (6×)**, or **Fast (10×)** — Level 2 (`watchaction`), detail pages, and `/cast` run concurrently inside a shared request pool with live ETA and automatic slowdown/cooldown on HTTP `429`/`502`/`503`.
+- **Date Sanitization (v1.2.1):** MyDramaList's `watchaction` API returns `1970-01-01` / `1970-01-01 00:00:00` (Unix epoch 0) as a placeholder for unset dates. `normalizeDate` now rejects epoch placeholder dates (and any parsed year `<= 1970`), exporting `null` instead so unset watch dates don't show up as finished in 1970 - or skew yearly recaps like MDLWrap.
 - **IndexedDB Cache (Bulk Preload):** cache loads in a single transaction on startup (30-day TTL for older titles, 3-day TTL for current/upcoming year titles).
 - **Pause / Resume / Cancel:** safe for lists with hundreds of titles.
 - **Privacy Guard:** personal `watchaction` fetching is automatically **disabled** when viewing someone else's public list.

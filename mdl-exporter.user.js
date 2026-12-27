@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MDL Exporter for MyDramaList
 // @namespace    https://github.com/Kh1zZ/mdl-exporter
-// @version      1.2.0
+// @version      1.2.1
 // @description  Export your MyDramaList drama & movie list (with watch dates, rewatches, runtime, genres, tags, networks, directors, screenwriters, and cast) to a clean JSON file. 100% local in your browser.
 // @author       Kh1zZ
 // @homepageURL  https://github.com/Kh1zZ/mdl-exporter
@@ -25,7 +25,7 @@
   /* -------------------------------------------------------------------------- */
 
   const SCHEMA_VERSION = '1.0.0';
-  const EXPORTER_VERSION = '1.2.0';
+  const EXPORTER_VERSION = '1.2.1';
   const ORIGIN = window.location.origin;
 
   const DB_NAME = 'mdl_exporter_cache';
@@ -150,12 +150,19 @@
     if (!raw) return null;
     const s = String(raw).trim();
     if (!s || s === '0000-00-00' || s === '-' || /^n\/a$/i.test(s)) return null;
+    // MDL's watchaction API returns 1970-01-01 (Unix epoch 0) when a date was
+    // never recorded, so treat epoch placeholder dates as missing.
+    if (/^1970-01-01(?:$|[T\s])/.test(s)) return null;
     // Already YYYY-MM-DD (or ISO datetime)
     const iso = s.match(/^(\d{4}-\d{2}-\d{2})/);
-    if (iso) return iso[1];
+    if (iso) {
+      const year = parseInt(iso[1].slice(0, 4), 10);
+      return year <= 1970 ? null : iso[1];
+    }
     // Try JS Date parse for formats like "Jan 12, 2026"
     const dt = new Date(s);
     if (!Number.isNaN(dt.getTime())) {
+      if (dt.getFullYear() <= 1970) return null;
       const y = dt.getFullYear();
       const m = String(dt.getMonth() + 1).padStart(2, '0');
       const d = String(dt.getDate()).padStart(2, '0');
